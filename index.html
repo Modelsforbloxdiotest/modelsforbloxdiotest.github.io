@@ -1,0 +1,240 @@
+<!DOCTYPE html>
+<html lang="pl">
+<head>
+<meta charset="utf-8">
+<title>Edytor modeli z kostek</title>
+<meta name="claude:search" content="Edytor modeli 3D z kostek w przeglądarce, w stylu Blockbench. Dodajesz, przesuwasz i kolorujesz kostki, obracasz podgląd myszą, a model eksportujesz jako JSON. Przydatny do broni i przedmiotów do texture packów.">
+<meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+<style>
+:root{--bg:#f4f5f7;--panel:#fff;--text:#1c1e22;--muted:#6a707a;--line:#d9dce2;--acc:#3b6df0;--accT:#fff;box-sizing:border-box;padding-top:env(safe-area-inset-top,0px);padding-bottom:env(safe-area-inset-bottom,0px);color-scheme:light}
+@media (prefers-color-scheme:dark){:root:not([data-theme="light"]){--bg:#15171a;--panel:#1f2226;--text:#e8eaee;--muted:#9097a2;--line:#33373d;--acc:#6b93ff;--accT:#0d1117;color-scheme:dark}}
+:root[data-theme="dark"]{--bg:#15171a;--panel:#1f2226;--text:#e8eaee;--muted:#9097a2;--line:#33373d;--acc:#6b93ff;--accT:#0d1117;color-scheme:dark}
+*{box-sizing:border-box}
+body{margin:0;background:var(--bg);color:var(--text);font:14px/1.4 system-ui,-apple-system,"Segoe UI",sans-serif}
+header{padding:10px 14px;border-bottom:1px solid var(--line);background:var(--panel);display:flex;gap:8px;flex-wrap:wrap;align-items:center}
+header h1{font-size:16px;margin:0 8px 0 0}
+main{display:grid;grid-template-columns:200px 1fr 240px;gap:10px;padding:10px;height:calc(100vh - 56px);min-height:520px}
+@media (max-width:820px){main{grid-template-columns:1fr;height:auto}#view{height:60vh}}
+.panel{background:var(--panel);border:1px solid var(--line);border-radius:10px;padding:10px;overflow:auto}
+#view{padding:0;overflow:hidden;position:relative;touch-action:none;min-height:300px}
+canvas{display:block;width:100%;height:100%}
+button{background:var(--panel);color:var(--text);border:1px solid var(--line);border-radius:8px;padding:6px 10px;cursor:pointer;font:inherit}
+button.p{background:var(--acc);color:var(--accT);border-color:var(--acc)}
+button:hover{filter:brightness(1.08)}
+.item{padding:6px 8px;border-radius:6px;cursor:pointer;display:flex;align-items:center;gap:8px}
+.item.on{background:var(--acc);color:var(--accT)}
+.sw{width:12px;height:12px;border-radius:3px;border:1px solid var(--line);flex:none}
+label{display:block;font-size:12px;color:var(--muted);margin:8px 0 2px}
+.row{display:grid;grid-template-columns:1fr 1fr 1fr;gap:4px}
+input[type=number],input[type=text],textarea{width:100%;background:var(--bg);color:var(--text);border:1px solid var(--line);border-radius:6px;padding:5px;font:inherit}
+input[type=color]{width:100%;height:32px;border:1px solid var(--line);border-radius:6px;background:var(--bg);padding:2px}
+textarea{height:130px;font:12px/1.3 ui-monospace,Menlo,monospace}
+.hint{font-size:12px;color:var(--muted);margin-top:8px}
+.btns{display:flex;gap:6px;flex-wrap:wrap;margin-top:8px}
+#paint{width:160px;height:160px;image-rendering:pixelated;border:1px solid var(--line);border-radius:6px;touch-action:none;cursor:crosshair;background:repeating-conic-gradient(#8885 0 25%,#0000 0 50%) 0 0/20px 20px}
+select{width:100%;background:var(--bg);color:var(--text);border:1px solid var(--line);border-radius:6px;padding:5px;font:inherit}
+.auto{display:inline-flex;gap:6px;align-items:center;flex-wrap:wrap;font-size:12px;color:var(--muted)}
+</style>
+</head>
+<body>
+<header>
+<h1>Edytor modeli z kostek</h1>
+<button class="p" id="add">+ Kostka</button>
+<button id="dup">Duplikuj</button>
+<button id="del">Usuń</button>
+<button id="ex">Przykład: miecz</button>
+<button id="clr">Wyczyść</button>
+<span class="auto">Auto z tekstury: <input type="file" id="aimg" accept="image/*" style="max-width:190px"> rozdzielczość <select id="ares" style="width:auto"><option>16</option><option>32</option></select> grubość <input type="number" id="adep" value="1" min="0.5" max="16" step="0.5" style="width:64px"> <button id="dl">Pobierz JSON</button> nazwa w grze <input type="text" id="anm" value="Diamond Sword" style="width:130px"> skala <input type="number" id="asc" value="0.0625" step="0.01" style="width:72px"> <button id="glb" class="p">Pobierz .glb</button> <span id="ast"></span></span>
+</header>
+<main>
+<div class="panel"><div id="list"></div></div>
+<div class="panel" id="view"><canvas id="c"></canvas></div>
+<div class="panel">
+<div id="props"></div>
+<label>JSON (kopiuj lub wklej i importuj)</label>
+<textarea id="json" spellcheck="false"></textarea>
+<div class="btns"><button id="exp">Eksportuj</button><button id="imp">Importuj</button></div>
+<div class="hint">Siatka ma 16×16 jednostek, jak w Minecrafcie. Przeciągnij, by obracać, kółko lub szczypanie przybliża, kliknięcie kostki ją zaznacza.</div>
+</div>
+</main>
+<script src="https://cdnjs.cloudflare.com/ajax/libs/three.js/r128/three.min.js"></script>
+<script>
+(function(){
+var cubes=[],sel=-1,n=0;
+var FACES=['px','nx','py','ny','pz','nz'],FL={px:'+X (prawa)',nx:'−X (lewa)',py:'Góra',ny:'Dół',pz:'+Z (przód)',nz:'−Z (tył)'},brush='#e03030';
+function loadTex(q,t){if(!t)return;FACES.forEach(function(f){if(!t[f])return;var im=new Image();im.onload=function(){var c=document.createElement('canvas');c.width=c.height=16;var x=c.getContext('2d');x.imageSmoothingEnabled=false;x.drawImage(im,0,0,16,16);q.tex[f]=c;build();if(cubes[sel]===q)props();};im.src=t[f];});}
+var $=function(i){return document.getElementById(i)};
+var cv=$('c'),view=$('view');
+var scene=new THREE.Scene();
+var cam=new THREE.PerspectiveCamera(45,1,0.1,500);
+var ren=new THREE.WebGLRenderer({canvas:cv,antialias:true,alpha:true});
+scene.add(new THREE.AmbientLight(0xffffff,0.65));
+var dl=new THREE.DirectionalLight(0xffffff,0.7);dl.position.set(10,20,15);scene.add(dl);
+var grid=new THREE.GridHelper(16,16,0x888888,0x888888);grid.material.opacity=0.35;grid.material.transparent=true;scene.add(grid);
+var grp=new THREE.Group();grp.position.set(-8,0,-8);scene.add(grp);
+var th=0.8,ph=1.0,dist=34,tgt=new THREE.Vector3(0,6,0);
+function setCam(){
+cam.position.set(tgt.x+dist*Math.sin(ph)*Math.sin(th),tgt.y+dist*Math.cos(ph),tgt.z+dist*Math.sin(ph)*Math.cos(th));
+cam.lookAt(tgt);}
+function resize(){var w=view.clientWidth,h=view.clientHeight;ren.setSize(w,h,false);cam.aspect=w/h;cam.updateProjectionMatrix();}
+window.addEventListener('resize',function(){resize()});
+function newCube(o){n++;return Object.assign({name:'kostka '+n,from:[6,0,6],to:[10,4,10],color:'#c0c0c0',tex:{}},o||{});}
+function build(){
+while(grp.children.length){var c=grp.children.pop();c.geometry.dispose();}
+cubes.forEach(function(q,i){
+var s=q.to.map(function(v,k){return Math.max(0.01,v-q.from[k])});
+var m=new THREE.Mesh(new THREE.BoxGeometry(s[0],s[1],s[2]),FACES.map(function(f){if(q.tex[f]){var t=new THREE.CanvasTexture(q.tex[f]);t.magFilter=THREE.NearestFilter;t.minFilter=THREE.NearestFilter;return new THREE.MeshLambertMaterial({map:t,transparent:true,alphaTest:0.01});}return new THREE.MeshLambertMaterial({color:q.color});}));
+m.position.set(q.from[0]+s[0]/2,q.from[1]+s[1]/2,q.from[2]+s[2]/2);m.userData.i=i;grp.add(m);
+var e=new THREE.LineSegments(new THREE.EdgesGeometry(m.geometry),new THREE.LineBasicMaterial({color:i===sel?0xffcc00:0x000000,transparent:true,opacity:i===sel?1:0.25}));
+e.position.copy(m.position);grp.add(e);});}
+function list(){
+var L=$('list');L.innerHTML='';
+cubes.forEach(function(q,i){
+var d=document.createElement('div');d.className='item'+(i===sel?' on':'');
+var sw=document.createElement('span');sw.className='sw';sw.style.background=q.color;
+var t=document.createElement('span');t.textContent=q.name;
+d.appendChild(sw);d.appendChild(t);d.onclick=function(){select(i)};L.appendChild(d);});
+if(!cubes.length)L.innerHTML='<div class="hint">Brak kostek. Kliknij + Kostka.</div>';}
+function props(){
+var P=$('props');
+if(sel<0){P.innerHTML='<div class="hint">Zaznacz kostkę, aby edytować.</div>';return;}
+var q=cubes[sel];
+P.innerHTML='<label>Nazwa</label><input type="text" id="pn">'+
+'<label>Od (x, y, z)</label><div class="row"><input type="number" step="0.5" id="f0"><input type="number" step="0.5" id="f1"><input type="number" step="0.5" id="f2"></div>'+
+'<label>Do (x, y, z)</label><div class="row"><input type="number" step="0.5" id="t0"><input type="number" step="0.5" id="t1"><input type="number" step="0.5" id="t2"></div>'+
+'<label>Kolor kostki</label><input type="color" id="pc">'+
+'<label>Tekstura ścianki</label><select id="pf">'+FACES.map(function(f){return '<option value="'+f+'">'+FL[f]+'</option>'}).join('')+'</select>'+
+'<div style="margin-top:6px"><canvas id="paint" width="16" height="16"></canvas></div>'+
+'<label>Pędzel</label><div class="btns" style="margin:0"><input type="color" id="bc" style="width:60px"><label style="margin:0;display:flex;align-items:center;gap:4px"><input type="checkbox" id="er">gumka</label></div>'+
+'<div class="btns"><button id="pcl">Wyczyść</button><button id="pall">Na wszystkie ścianki</button></div>'+
+'<label>Wczytaj obraz na ściankę</label><input type="file" id="pimg" accept="image/*">';
+$('pn').value=q.name;$('pc').value=q.color;
+for(var k=0;k<3;k++){$('f'+k).value=q.from[k];$('t'+k).value=q.to[k];}
+$('pn').oninput=function(){q.name=this.value;list();};
+$('pc').oninput=function(){q.color=this.value;build();list();};
+var face='px',pnt=false;$('bc').value=brush;
+function getT(){if(!q.tex[face]){var c=document.createElement('canvas');c.width=c.height=16;q.tex[face]=c;}return q.tex[face];}
+function show(){var p=$('paint').getContext('2d');p.clearRect(0,0,16,16);if(q.tex[face])p.drawImage(q.tex[face],0,0);}
+function dot(e){var r=$('paint').getBoundingClientRect(),x=Math.floor((e.clientX-r.left)/r.width*16),y=Math.floor((e.clientY-r.top)/r.height*16);if(x<0||y<0||x>15||y>15)return;var t=getT().getContext('2d');if($('er').checked)t.clearRect(x,y,1,1);else{t.fillStyle=brush;t.fillRect(x,y,1,1);}show();build();}
+$('bc').oninput=function(){brush=this.value;};
+$('pf').onchange=function(){face=this.value;show();};
+$('paint').onpointerdown=function(e){pnt=true;this.setPointerCapture(e.pointerId);dot(e);};
+$('paint').onpointermove=function(e){if(pnt)dot(e);};
+$('paint').onpointerup=function(){pnt=false;};
+$('pcl').onclick=function(){delete q.tex[face];show();build();};
+$('pall').onclick=function(){var s=getT();FACES.forEach(function(f){var c=document.createElement('canvas');c.width=c.height=16;c.getContext('2d').drawImage(s,0,0);q.tex[f]=c;});build();};
+$('pimg').onchange=function(){var fl=this.files[0];if(!fl)return;var rd=new FileReader();rd.onload=function(){var im=new Image();im.onload=function(){var t=getT(),x=t.getContext('2d');x.clearRect(0,0,16,16);x.imageSmoothingEnabled=false;x.drawImage(im,0,0,16,16);show();build();};im.src=rd.result;};rd.readAsDataURL(fl);};
+show();
+[0,1,2].forEach(function(k){
+$('f'+k).oninput=function(){q.from[k]=parseFloat(this.value)||0;build();};
+$('t'+k).oninput=function(){q.to[k]=parseFloat(this.value)||0;build();};});}
+function select(i){sel=i;build();list();props();}
+function all(){build();list();props();}
+$('add').onclick=function(){cubes.push(newCube());select(cubes.length-1);};
+$('dup').onclick=function(){if(sel<0)return;var q=cubes[sel];var c2=newCube({name:q.name+' kopia',from:q.from.slice(),to:q.to.slice(),color:q.color});Object.keys(q.tex).forEach(function(f){var c=document.createElement('canvas');c.width=c.height=16;c.getContext('2d').drawImage(q.tex[f],0,0);c2.tex[f]=c;});cubes.push(c2);select(cubes.length-1);};
+$('del').onclick=function(){if(sel<0)return;cubes.splice(sel,1);sel=cubes.length?Math.min(sel,cubes.length-1):-1;all();};
+$('clr').onclick=function(){cubes=[];sel=-1;all();};
+$('ex').onclick=function(){
+cubes=[newCube({name:'ostrze',from:[7.5,4,7.5],to:[8.5,14,8.5],color:'#d8dde6'}),
+newCube({name:'sztych',from:[7.5,14,7.5],to:[8.5,15.5,8.5],color:'#eef2f8'}),
+newCube({name:'garda',from:[6,3,7.5],to:[10,4,8.5],color:'#b8860b'}),
+newCube({name:'rekojesc',from:[7.5,0.5,7.5],to:[8.5,3,8.5],color:'#6b4423'}),
+newCube({name:'głowica',from:[7.25,0,7.25],to:[8.75,0.5,8.75],color:'#b8860b'})];
+sel=0;all();};
+$('exp').onclick=function(){
+$('json').value=JSON.stringify({elements:cubes.map(function(q){var tx={};Object.keys(q.tex).forEach(function(f){tx[f]=q.tex[f].toDataURL()});return{name:q.name,from:q.from,to:q.to,color:q.color,textures:tx}})},null,1);};
+$('imp').onclick=function(){
+try{var d=JSON.parse($('json').value);
+cubes=(d.elements||[]).map(function(e){var q=newCube({name:e.name,from:e.from,to:e.to,color:e.color});loadTex(q,e.textures);return q;});sel=cubes.length?0:-1;all();}
+catch(err){$('json').value='Błąd JSON: '+err.message;}};
+var drag=null,pts={},pd=0,moved=0;
+cv.addEventListener('pointerdown',function(e){cv.setPointerCapture(e.pointerId);pts[e.pointerId]=[e.clientX,e.clientY];moved=0;
+var ks=Object.keys(pts);if(ks.length===2){var a=pts[ks[0]],b=pts[ks[1]];pd=Math.hypot(a[0]-b[0],a[1]-b[1]);}});
+cv.addEventListener('pointermove',function(e){
+if(!pts[e.pointerId])return;var p=pts[e.pointerId],ks=Object.keys(pts);
+if(ks.length===1){th-=(e.clientX-p[0])*0.008;ph=Math.min(3.05,Math.max(0.1,ph-(e.clientY-p[1])*0.008));moved+=Math.abs(e.clientX-p[0])+Math.abs(e.clientY-p[1]);}
+pts[e.pointerId]=[e.clientX,e.clientY];
+if(ks.length===2){var a=pts[ks[0]],b=pts[ks[1]],d=Math.hypot(a[0]-b[0],a[1]-b[1]);dist=Math.min(120,Math.max(8,dist*pd/d));pd=d;moved+=10;}
+setCam();});
+function up(e){
+if(Object.keys(pts).length===1&&moved<5&&e.type==='pointerup'){
+var r=cv.getBoundingClientRect(),rc=new THREE.Raycaster();
+rc.setFromCamera(new THREE.Vector2((e.clientX-r.left)/r.width*2-1,-((e.clientY-r.top)/r.height)*2+1),cam);
+var h=rc.intersectObjects(grp.children.filter(function(o){return o.isMesh}))[0];
+if(h)select(h.object.userData.i);}
+delete pts[e.pointerId];}
+cv.addEventListener('pointerup',up);cv.addEventListener('pointercancel',up);
+cv.addEventListener('wheel',function(e){e.preventDefault();dist=Math.min(120,Math.max(8,dist*(1+e.deltaY*0.001)));setCam();},{passive:false});
+var lastImg=null,dls=null;
+function hx(v){return ('0'+v.toString(16)).slice(-2);}
+function auto(){
+if(!lastImg)return;
+var res=parseInt($('ares').value),d=Math.max(0.5,parseFloat($('adep').value)||1),u=16/res;
+var c=document.createElement('canvas');c.width=c.height=res;var x=c.getContext('2d');x.imageSmoothingEnabled=false;x.drawImage(lastImg,0,0,res,res);
+var px=x.getImageData(0,0,res,res).data,out=[];
+for(var y=0;y<res;y++){var xx=0;while(xx<res){var i=(y*res+xx)*4;if(px[i+3]<128){xx++;continue;}
+var e=xx+1;while(e<res){var j=(y*res+e)*4;if(px[j+3]<128||px[j]!==px[i]||px[j+1]!==px[i+1]||px[j+2]!==px[i+2])break;e++;}
+out.push(newCube({name:'piksele '+xx+','+y,from:[xx*u,(res-1-y)*u,8-d/2],to:[e*u,(res-y)*u,8+d/2],color:'#'+hx(px[i])+hx(px[i+1])+hx(px[i+2])}));xx=e;}}
+cubes=out;sel=out.length?0:-1;all();
+$('ast').textContent=out.length?('Gotowe: '+out.length+' kostek'):'Obraz jest pusty (przezroczysty)';}
+$('aimg').onchange=function(){var fl=this.files[0];if(!fl)return;var rd=new FileReader();rd.onload=function(){var im=new Image();im.onload=function(){lastImg=im;auto();};im.src=rd.result;};rd.readAsDataURL(fl);};
+$('ares').onchange=auto;$('adep').onchange=auto;
+if(window.claude&&claude.use){claude.use('downloads').then(function(d){dls=d;}).catch(function(){});}
+$('dl').onclick=function(){
+if(!cubes.length){$('ast').textContent='Najpierw stwórz model';return;}
+$('exp').onclick();var s=$('json').value;
+if(!dls){var a=document.createElement('a');a.href=URL.createObjectURL(new Blob([s],{type:'application/json'}));a.download='model.json';document.body.appendChild(a);a.click();a.remove();$('ast').textContent='Model zapisany';return;}
+dls.save({filename:'model.json',data:s}).then(function(){$('ast').textContent='Model zapisany';}).catch(function(err){$('ast').textContent=(err&&err.code==='declined')?'Anulowano':'Nie udało się zapisać, skopiuj JSON z pola';});};
+function glb(scale){
+var G={},AX=[[0,1,2],[1,2,0],[2,0,1]];
+var MAP={px:[0,1,2,-1,1,-1],nx:[0,-1,2,1,1,-1],py:[1,1,0,1,2,1],ny:[1,-1,0,1,2,-1],pz:[2,1,0,1,1,-1],nz:[2,-1,0,-1,1,-1]};
+function quad(a,s,bl,bh,cl,ch,pl,hex){
+var g=G[hex]||(G[hex]={p:[],n:[],i:[]}),b=AX[a][1],c=AX[a][2],k=g.p.length/3,pts=[[bl,cl],[bh,cl],[bh,ch],[bl,ch]];
+if(s<0)pts.reverse();
+pts.forEach(function(q){var v=[0,0,0],nn=[0,0,0];v[a]=pl;v[b]=q[0];v[c]=q[1];nn[a]=s;
+g.p.push((v[0]-8)*scale,v[1]*scale,(v[2]-8)*scale);g.n.push(nn[0],nn[1],nn[2]);});
+g.i.push(k,k+1,k+2,k,k+2,k+3);}
+cubes.forEach(function(q){
+var lo=q.from.map(function(v,k){return Math.min(v,q.to[k]);}),hi=q.to.map(function(v,k){return Math.max(v,q.from[k]);});
+FACES.forEach(function(f){
+var m=MAP[f],a=m[0],s=m[1],b=AX[a][1],c=AX[a][2],pl=s>0?hi[a]:lo[a],t=q.tex[f];
+if(!t){quad(a,s,lo[b],hi[b],lo[c],hi[c],pl,q.color.toLowerCase());return;}
+var d=t.getContext('2d').getImageData(0,0,16,16).data;
+function rng(A,sg,k){var w=(hi[A]-lo[A])/16,st=sg>0?k:15-k;return [lo[A]+st*w,lo[A]+st*w+w];}
+for(var j=0;j<16;j++)for(var i=0;i<16;i++){var o=(j*16+i)*4;if(d[o+3]<128)continue;
+var ur=rng(m[2],m[3],i),vr=rng(m[4],m[5],j),B=(m[2]===b)?ur:vr,C=(m[2]===c)?ur:vr;
+quad(a,s,B[0],B[1],C[0],C[1],pl,'#'+hx(d[o])+hx(d[o+1])+hx(d[o+2]));}
+});});
+var keys=Object.keys(G);if(!keys.length)return null;
+var mats=[],prims=[],acc=[],bv=[],chunks=[],off=0;
+function lin(v){v/=255;return v<=0.04045?v/12.92:Math.pow((v+0.055)/1.055,2.4);}
+keys.forEach(function(h,gi){
+var g=G[h],P=new Float32Array(g.p),N=new Float32Array(g.n),I=new Uint32Array(g.i);
+var mn=[1e9,1e9,1e9],mx=[-1e9,-1e9,-1e9];
+for(var k=0;k<P.length;k+=3)for(var e=0;e<3;e++){mn[e]=Math.min(mn[e],P[k+e]);mx[e]=Math.max(mx[e],P[k+e]);}
+var base=bv.length,ab=acc.length;
+[[P,34962],[N,34962],[I,34963]].forEach(function(z){bv.push({buffer:0,byteOffset:off,byteLength:z[0].byteLength,target:z[1]});chunks.push(z[0]);off+=z[0].byteLength;});
+acc.push({bufferView:base,componentType:5126,count:P.length/3,type:'VEC3',min:mn,max:mx},{bufferView:base+1,componentType:5126,count:N.length/3,type:'VEC3'},{bufferView:base+2,componentType:5125,count:I.length,type:'SCALAR'});
+mats.push({pbrMetallicRoughness:{baseColorFactor:[lin(parseInt(h.substr(1,2),16)),lin(parseInt(h.substr(3,2),16)),lin(parseInt(h.substr(5,2),16)),1],metallicFactor:0,roughnessFactor:1}});
+prims.push({attributes:{POSITION:ab,NORMAL:ab+1},indices:ab+2,material:gi});});
+var js=JSON.stringify({asset:{version:'2.0',generator:'Edytor modeli z kostek'},scene:0,scenes:[{nodes:[0]}],nodes:[{mesh:0,name:'model'}],meshes:[{primitives:prims}],materials:mats,accessors:acc,bufferViews:bv,buffers:[{byteLength:off}]});
+while(js.length%4)js+=' ';
+var jb=new TextEncoder().encode(js),total=12+8+jb.length+8+off,buf=new ArrayBuffer(total),dv=new DataView(buf),u8=new Uint8Array(buf);
+dv.setUint32(0,0x46546C67,true);dv.setUint32(4,2,true);dv.setUint32(8,total,true);
+dv.setUint32(12,jb.length,true);dv.setUint32(16,0x4E4F534A,true);u8.set(jb,20);
+var p=20+jb.length;dv.setUint32(p,off,true);dv.setUint32(p+4,0x004E4942,true);p+=8;
+chunks.forEach(function(z){u8.set(new Uint8Array(z.buffer),p);p+=z.byteLength;});
+return buf;}
+$('glb').onclick=function(){
+var buf=glb(parseFloat($('asc').value)||0.0625);
+if(!buf){$('ast').textContent='Najpierw stw\u00f3rz model';return;}
+var nm=($('anm').value||'model').replace(/[\\\/:*?"<>|.]/g,'').trim()||'model';
+var a=document.createElement('a');a.href=URL.createObjectURL(new Blob([buf],{type:'model/gltf-binary'}));a.download=nm+'.glb';document.body.appendChild(a);a.click();a.remove();
+$('ast').textContent='Zapisano '+nm+'.glb';};
+function loop(){ren.render(scene,cam);requestAnimationFrame(loop);}
+resize();setCam();all();loop();
+setTimeout(resize,100);
+})();
+</script>
+</body>
+</html>
